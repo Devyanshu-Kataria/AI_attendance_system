@@ -1,0 +1,990 @@
+{
+  "name": "Attendance System",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT employee_id, name, month_year, monthly_late_count\nFROM strike_counter\nWHERE employee_id = '{{ $json.employee_id }}'\nORDER BY month_year ASC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1552,
+        -16
+      ],
+      "id": "b06a7775-36ae-4e0f-8cbc-5ab11efb47b3",
+      "name": "Fetch Employee History",
+      "credentials": {
+        "postgres": {
+          "id": "xbMi75VZQ7Ws5GYS",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "llama3.2:3b",
+          "mode": "list",
+          "cachedResultName": "llama3.2:3b"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an HR analyst. Analyze this employee's late attendance pattern and be concise.\n\nEmployee: {{ $json.name }} ({{ $json.employee_id }})\nMonthly History:\n{{ $json.historyText }}\n\nAnswer these 3 points in exactly 3 short sentences:\n1. Is the pattern improving, worsening or consistent?\n2. Any specific months that stand out?\n3. Risk level: Low / Medium / High and why?\n\nReturn ONLY the 3 sentences, no headers, no bullet points."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        -1104,
+        -16
+      ],
+      "id": "4fce9708-8420-48e5-affc-ead7ce6a16d6",
+      "name": "Analyse Behaviour",
+      "credentials": {
+        "ollamaApi": {
+          "id": "E654q1G75D7HVMYV",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "attendance",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -3120,
+        -112
+      ],
+      "id": "d4ec630f-0976-4b02-81f3-19c92df29113",
+      "name": "Receive Attendance File",
+      "webhookId": "2e798797-d357-4048-a786-96e2b02bfe93"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DELETE FROM daily_records;\nDELETE FROM strike_counter;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -2896,
+        -16
+      ],
+      "id": "80b7ca36-be76-4450-b448-a6d68bd19454",
+      "name": "Clear Old Records",
+      "credentials": {
+        "postgres": {
+          "id": "xbMi75VZQ7Ws5GYS",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "xlsx",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -2896,
+        -208
+      ],
+      "id": "7d7a2009-2a3a-4ae6-b02d-e43946a50cf8",
+      "name": "Parse XLSX"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst results = [];\nlet currentEmployee = null;\n\nfunction excelDateToString(serial) {\n  if (!serial || isNaN(serial)) return String(serial);\n  const date = new Date((serial - 25569) * 86400 * 1000);\n  return date.toISOString().split('T')[0];\n}\n\nfunction extractTime(str) {\n  if (!str || str.trim() === '') return 'MISSING';\n  const s = String(str).trim();\n  const match = s.match(/(\\d{1,2})\\s*:\\s*(\\d{2})\\s*$/);\n  if (match) {\n    return `${match[1].padStart(2,'0')}:${match[2]}`;\n  }\n  return 'MISSING';\n}\n\nfor (const item of items) {\n  const row = item.json;\n  const firstCol = row['Growify Digital LLP'];\n  const firstStr = String(firstCol || '').trim();\n\n  if (firstStr.match(/^GD\\d+/)) {\n    currentEmployee = {\n      employeeId: firstStr,\n      name: String(row['__EMPTY'] || '').trim()\n    };\n    continue;\n  }\n\n  if (!currentEmployee) continue;\n\n  if (!firstCol || isNaN(Number(firstCol))) continue;\n\n  const dateRaw = row['__EMPTY'];\n  const session1 = String(row['__EMPTY_1'] || '').trim();\n  const inTime = String(row['__EMPTY_3'] || '').trim();\n  const outTime = String(row['__EMPTY_4'] || '').trim();\n\n  if (['OFF', 'LC'].includes(session1)) continue;\n\n  if (!inTime || inTime === '') continue;\n\n  const checkInTime = extractTime(inTime);\n  if (checkInTime === 'MISSING') continue;\n\n  const checkOutTime = extractTime(outTime);\n\n  const dateStr = excelDateToString(dateRaw);\n\n  let lateFlag = 'NO';\n  const [hour, minute] = checkInTime.split(':').map(Number);\n  if (!isNaN(hour) && (hour > 11 || (hour === 11 && minute > 0))) {\n    lateFlag = 'YES';\n  }\n\n  results.push({\n    json: {\n      employeeId: currentEmployee.employeeId,\n      name: currentEmployee.name,\n      date: dateStr,\n      checkIn: checkInTime,\n      checkOut: checkOutTime,\n      lateFlag: lateFlag\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2672,
+        -208
+      ],
+      "id": "f927e13f-82fe-4bf4-ad25-bd9ac553427d",
+      "name": "Transform Attendance Data"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "value": "public",
+          "mode": "list",
+          "cachedResultName": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "daily_records",
+          "mode": "list",
+          "cachedResultName": "daily_records"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "employee_id": "={{ $json.employeeId }}",
+            "name": "={{ $json.name }}",
+            "check_in": "={{ $json.checkIn }}",
+            "date": "={{ $json.date }}",
+            "check_out": "={{ $json.checkOut }}",
+            "late_flag": "={{ $json.lateFlag }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "employee_id",
+              "displayName": "employee_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "check_in",
+              "displayName": "check_in",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "check_out",
+              "displayName": "check_out",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "late_flag",
+              "displayName": "late_flag",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -2448,
+        -208
+      ],
+      "id": "52f96e30-226e-4486-b848-f88dd2c02fd3",
+      "name": "Save Daily Records",
+      "credentials": {
+        "postgres": {
+          "id": "xbMi75VZQ7Ws5GYS",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst lateItems = items.filter(item => item.json.late_flag === 'YES');\n\nconst results = [];\n\nfor (const item of lateItems) {\n  results.push({\n    json: {\n      employeeId: item.json.employee_id,\n      name: item.json.name,\n      date: item.json.date,\n      checkIn: item.json.check_in,\n      checkOut: item.json.check_out,\n      lateFlag: item.json.late_flag,\n      month: item.json.date.substring(0, 7)\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2224,
+        -208
+      ],
+      "id": "90b981a9-9699-4840-8aa8-2382850514d6",
+      "name": "Filter Late Employees",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst counter = {};\n\nfor (const item of items) {\n  const { employeeId, name, month } = item.json;\n  const key = `${employeeId}_${month}`;\n\n  if (!counter[key]) {\n    counter[key] = {\n      employeeId,\n      name,\n      monthYear: month,\n      monthlyLateCount: 0,\n      lastWarningDate: ''\n    };\n  }\n  counter[key].monthlyLateCount += 1;\n  counter[key].lastWarningDate = item.json.date;\n}\n\nconst results = Object.values(counter).map(emp => ({\n  json: {\n    employeeId: emp.employeeId,\n    name: emp.name,\n    monthlyLateCount: emp.monthlyLateCount,\n    lastWarningDate: emp.lastWarningDate,\n    monthYear: emp.monthYear,\n    strikeLevel: emp.monthlyLateCount >= 3 ? 3 : emp.monthlyLateCount\n  }\n}));\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2000,
+        -208
+      ],
+      "id": "747a74a3-107d-4adc-ad5d-88f8f08f77fb",
+      "name": "Count Late Per Employee"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "strike_counter",
+          "mode": "list",
+          "cachedResultName": "strike_counter"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "monthly_late_count": "={{ $json.monthlyLateCount }}",
+            "strike_level": "={{ $json.strikeLevel }}",
+            "employee_id": "={{ $json.employeeId }}",
+            "name": "={{ $json.name }}",
+            "last_warning_date": "={{ $json.lastWarningDate }}",
+            "month_year": "={{ $json.monthYear }}",
+            "excused": "NO"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "employee_id",
+              "displayName": "employee_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "monthly_late_count",
+              "displayName": "monthly_late_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_warning_date",
+              "displayName": "last_warning_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "month_year",
+              "displayName": "month_year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "strike_level",
+              "displayName": "strike_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "excused",
+              "displayName": "excused",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1776,
+        -208
+      ],
+      "id": "005bbfa9-6a3c-4d6b-b1e4-1e1a6a10a0d8",
+      "name": "Save Strike Counter",
+      "credentials": {
+        "postgres": {
+          "id": "xbMi75VZQ7Ws5GYS",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "fb495ea6-72d2-468b-b002-957cac461d88",
+              "leftValue": "={{ Number($json.monthly_late_count) }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1552,
+        -304
+      ],
+      "id": "0e1b3e78-ab04-411c-b23b-7d6ab57e6d58",
+      "name": "3rd Strike Check"
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "e02475102953ae21fe1cd8f56cab7e67d1c69c5cc8eb15c4cf7121dadfe2e18a@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": "Attendance System"
+        },
+        "start": "={{ $('Stagger Meeting Times').item.json.meeting_start }}",
+        "end": "={{ $('Stagger Meeting Times').item.json.meeting_end }}",
+        "additionalFields": {
+          "description": "=3rd strike warning meeting for {{ $('Stagger Meeting Times').item.json.name }} ({{ $('Stagger Meeting Times').item.json.employee_id }}). Total late days this month: {{ $('Stagger Meeting Times').item.json.monthly_late_count }}",
+          "summary": "=Attendance Warning Meeting - {{ $('Stagger Meeting Times').item.json.name }}"
+        }
+      },
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        -1040,
+        -400
+      ],
+      "id": "6b846b59-ecdf-47f1-8403-422e386bb106",
+      "name": "Schedule Warning Meeting",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "LyWH9WP9rekuvjqa",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "llama3.2:3b",
+          "mode": "list",
+          "cachedResultName": "llama3.2:3b"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an HR assistant. Fill in the blanks in the template below using the employee details.\nDo NOT change the structure. ONLY replace the [PLACEHOLDERS] with appropriate content.\nReturn ONLY the completed email body, nothing else.\n---\nDear {{ $('Count Late Per Employee').item.json.name }},\n\nThis is your 3rd and final warning regarding your attendance for {{ $('Count Late Per Employee').item.json.monthYear }}. Our records confirm that you have arrived late on {{ $('Count Late Per Employee').item.json.monthlyLateCount }} occasions this month, most recently on {{ $('Count Late Per Employee').item.json.lastWarningDate }}.\n\n[WRITE 2 sentences explaining the seriousness of this final warning in a firm and professional tone]\n\nA mandatory meeting has been scheduled for you — please check the calendar invite for the exact time: {{ $json.htmlLink }}\n\n[WRITE 1 sentence stating that further action will be taken if punctuality does not improve immediately]\n\nBest regards,\nHR Department\nGrowify Digital LLP"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        -752,
+        -400
+      ],
+      "id": "f197b880-6d73-421a-a3f6-ab8c6c3bf172",
+      "name": "Draft 3rd Strike Email",
+      "credentials": {
+        "ollamaApi": {
+          "id": "E654q1G75D7HVMYV",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "llama3.2:3b",
+          "mode": "list",
+          "cachedResultName": "llama3.2:3b"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an HR assistant. Fill in the blanks in the template below using the employee details.\nDo NOT change the structure. ONLY replace the [PLACEHOLDERS] with appropriate content.\nReturn ONLY the completed email body, nothing else.\n\n---\n\nDear {{ $('Count Late Per Employee').item.json.name }},\n\nWe hope this message finds you well.\n\nThis is a formal warning regarding your attendance for {{ $('Count Late Per Employee').item.json.monthYear }}. Our records indicate that you have arrived late on {{ $('Count Late Per Employee').item.json.monthlyLateCount }} occasion(s) this month, most recently on {{ $('Count Late Per Employee').item.json.lastWarningDate }}.\n\n[WRITE 2 sentences reminding the employee about the company punctuality policy in a firm but respectful tone]\n\n[WRITE 1 sentence offering support if they are facing any personal or professional challenges]\n\nPlease note that continued tardiness will result in escalating disciplinary action.\n\nBest regards,\nHR Department\nGrowify Digital LLP"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        -752,
+        -208
+      ],
+      "id": "52d3d3d7-8fc2-44b9-8d87-660582c05011",
+      "name": "Draft Warning Email",
+      "credentials": {
+        "ollamaApi": {
+          "id": "E654q1G75D7HVMYV",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -400,
+        -304
+      ],
+      "id": "88a5903a-3521-4446-a391-4f0fd3c2f2ff",
+      "name": "Merge Email Branches"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#attendance-warnings",
+          "mode": "name"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ $json.blocks }}",
+        "text": "Attendance Warning Report",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        32,
+        -304
+      ],
+      "id": "d448b995-5fc0-4430-8b14-7f1f376dd1bd",
+      "name": "Notify Slack Channel",
+      "webhookId": "a26e5df7-1522-4bf8-aa12-520d86c6ac53",
+      "credentials": {
+        "slackApi": {
+          "id": "kHQWBTWJc0HRY0pX",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "lowkeyypal@gmail.com",
+        "subject": "=Attendance Warning - {{ $('Count Late Per Employee').item.json.name }}",
+        "message": "={{ $json.content.replace(/\\n/g, '<br>') }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        256,
+        -304
+      ],
+      "id": "cc874342-6e3f-4796-94d8-49a692535c11",
+      "name": "Send Warning Email",
+      "webhookId": "ccc1e0de-0c1b-4318-ad7c-22d4676fb771",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "h1e8oT4tpWyHflaU",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"status\": \"success\",\n  \"message\": \"Attendance processed successfully\",\n  \"timestamp\": \"{{ $now.toISO() }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        480,
+        -304
+      ],
+      "id": "e7142e5e-e568-4199-873e-0f59fb28d7b9",
+      "name": "Send Success Response"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nif (!items || items.length === 0) {\n  return [{ json: { skip: true } }];\n}\n\n// Group rows by employee_id\nconst grouped = {};\n\nfor (const item of items) {\n  const id = item.json.employee_id;\n  if (!grouped[id]) {\n    grouped[id] = {\n      employee_id: id,\n      name: item.json.name,\n      month_year: item.json.month_year,\n      monthly_late_count: item.json.monthly_late_count,\n      rows: []\n    };\n  }\n  grouped[id].rows.push(item.json);\n}\n\n// Return one item per employee with their full history\nreturn Object.values(grouped).map(emp => ({\n  json: {\n    employee_id: emp.employee_id,\n    name: emp.name,\n    month_year: emp.month_year,\n    monthly_late_count: emp.monthly_late_count,\n    historyText: emp.rows.map(r => \n      `${r.month_year}: ${r.monthly_late_count} late days`\n    ).join('\\n')\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1328,
+        -16
+      ],
+      "id": "2f042ade-9c67-4129-ada7-43cd65696d8b",
+      "name": "Format History Data"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE strike_counter \nSET behaviour_analysis = '{{ $json.content.replace(/'/g, \"''\") }}'\nWHERE employee_id = '{{ $('Format History').item.json.employee_id }}'\nAND month_year = '{{ $('Format History').item.json.month_year }}';",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -688,
+        -16
+      ],
+      "id": "8fa55508-b25a-478a-8f13-b3e8601bb705",
+      "name": "Save Behaviour Analysis",
+      "credentials": {
+        "postgres": {
+          "id": "xbMi75VZQ7Ws5GYS",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst dateSlots = {};\n\nfunction getNextSlot(date) {\n  if (dateSlots[date] === undefined) {\n    dateSlots[date] = 9;\n  }\n\n  // If past 4pm, roll to next day\n  if (dateSlots[date] > 16) {\n    const next = new Date(date);\n    next.setDate(next.getDate() + 1);\n    date = next.toISOString().split('T')[0];\n    dateSlots[date] = 9;\n  }\n\n  const hour = dateSlots[date];\n  dateSlots[date]++;\n\n  return {\n    date,\n    start: `${date}T${String(hour).padStart(2,'0')}:00:00+05:30`,\n    end: `${date}T${String(hour + 1).padStart(2,'0')}:00:00+05:30`\n  };\n}\n\nconst results = items.map(item => {\n  const date = item.json.last_warning_date.split('T')[0];\n  const slot = getNextSlot(date);\n\n  return {\n    json: {\n      ...item.json,\n      meeting_start: slot.start,\n      meeting_end: slot.end\n    }\n  };\n});\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1328,
+        -400
+      ],
+      "id": "a90c9dee-de61-4671-862a-280a588cd726",
+      "name": "Stagger Meeting Times"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "e02475102953ae21fe1cd8f56cab7e67d1c69c5cc8eb15c4cf7121dadfe2e18a@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": "Attendance System"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $now.minus({ months: 1 }).startOf('month') }}",
+        "timeMax": "={{ $now.startOf('month') }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        -2688,
+        -16
+      ],
+      "id": "58614467-8586-4b0d-b3b5-f6b5c7a256d1",
+      "name": "Get many events",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "LyWH9WP9rekuvjqa",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "calendar": {
+          "__rl": true,
+          "value": "e02475102953ae21fe1cd8f56cab7e67d1c69c5cc8eb15c4cf7121dadfe2e18a@group.calendar.google.com",
+          "mode": "list",
+          "cachedResultName": "Attendance System"
+        },
+        "eventId": "={{ $json.id }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        -2480,
+        -16
+      ],
+      "id": "d030d8aa-2913-4f2c-b645-3dcf6f70b2b6",
+      "name": "Delete an event",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "LyWH9WP9rekuvjqa",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $('Count Late Per Employee').all();\n\nconst blocks = [\n  {\n    type: \"header\",\n    text: {\n      type: \"plain_text\",\n      text: `📋 Attendance Warning Report — ${items[0].json.monthYear}`\n    }\n  },\n  {\n    type: \"section\",\n    text: {\n      type: \"mrkdwn\",\n      text: `*Total Employees Warned:* ${items.length}`\n    }\n  },\n  { type: \"divider\" }\n];\n\nfor (const item of items) {\n  const d = item.json;\n  const strike = d.strikeLevel;\n  const emoji = strike >= 3 ? \"🚨\" : strike === 2 ? \"⚠️\" : \"📝\";\n  blocks.push({\n    type: \"section\",\n    fields: [\n      { type: \"mrkdwn\", text: `*${emoji} ${d.name}* (${d.employeeId})` },\n      { type: \"mrkdwn\", text: `Late Days: *${d.monthlyLateCount}* | Strike: *${strike}*` }\n    ]\n  });\n}\n\nblocks.push({ type: \"divider\" });\n\nreturn [{ json: { blocks: JSON.stringify(blocks) } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -192,
+        -304
+      ],
+      "id": "6e410804-0f50-4525-84b8-7231f0114eeb",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Fetch Employee History": {
+      "main": [
+        [
+          {
+            "node": "Format History Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyse Behaviour": {
+      "main": [
+        [
+          {
+            "node": "Save Behaviour Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Attendance File": {
+      "main": [
+        [
+          {
+            "node": "Clear Old Records",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Parse XLSX",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear Old Records": {
+      "main": [
+        [
+          {
+            "node": "Get many events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse XLSX": {
+      "main": [
+        [
+          {
+            "node": "Transform Attendance Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transform Attendance Data": {
+      "main": [
+        [
+          {
+            "node": "Save Daily Records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Daily Records": {
+      "main": [
+        [
+          {
+            "node": "Filter Late Employees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Late Employees": {
+      "main": [
+        [
+          {
+            "node": "Count Late Per Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count Late Per Employee": {
+      "main": [
+        [
+          {
+            "node": "Save Strike Counter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Strike Counter": {
+      "main": [
+        [
+          {
+            "node": "3rd Strike Check",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Employee History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3rd Strike Check": {
+      "main": [
+        [
+          {
+            "node": "Stagger Meeting Times",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Draft Warning Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Warning Meeting": {
+      "main": [
+        [
+          {
+            "node": "Draft 3rd Strike Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft 3rd Strike Email": {
+      "main": [
+        [
+          {
+            "node": "Merge Email Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Warning Email": {
+      "main": [
+        [
+          {
+            "node": "Merge Email Branches",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Email Branches": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Slack Channel": {
+      "main": [
+        [
+          {
+            "node": "Send Warning Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Warning Email": {
+      "main": [
+        [
+          {
+            "node": "Send Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format History Data": {
+      "main": [
+        [
+          {
+            "node": "Analyse Behaviour",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stagger Meeting Times": {
+      "main": [
+        [
+          {
+            "node": "Schedule Warning Meeting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many events": {
+      "main": [
+        [
+          {
+            "node": "Delete an event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "2b9c70b1-d727-4b0a-8f7d-f3650970189d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "4acd8bf51771f6f4fa0ffda7ef1f0835417d4e00e0e146418b542b6b81dbbc05"
+  },
+  "id": "zHJanHC7KIkBqwvi",
+  "tags": []
+}
